@@ -3,21 +3,10 @@
 CorpBrain is a **production-grade Multimodal Retrieval-Augmented Generation (RAG)** system built for dense technical documents. It combines vision-based page summarization, contextual chunking, hybrid search, cross-encoder reranking, and a full RAGAS evaluation pipeline, all wrapped in an interactive Streamlit UI.
 
 
-<img width="1919" height="911" alt="image" src="https://github.com/user-attachments/assets/3c8b6b32-6a8e-44d5-88d4-434561b6c8ac" />
+![Accuracy vs answer cost per question](docs/accuracy_vs_cost.svg)
 
->Main conversation page to ask questions about knowledge base
+>Accuracy vs answer cost per question for all 13 eval arms. Full table in [Results](#results).
 
-<img width="1919" height="912" alt="image" src="https://github.com/user-attachments/assets/83f30ca3-a151-4245-9f1c-3f483aa30d9b" />
-
->Explore vectors, query, retrieval and ranking in latent space
-
-<img width="1919" height="914" alt="image" src="https://github.com/user-attachments/assets/06f26e3c-8bbc-4af7-8238-6bea39b3a7f9" />
-
->RAGAS Evaluation pipeline and insights analysis
-
-[![Watch the demo](https://img.youtube.com/vi/R_5rqiOa0P4/0.jpg)](https://www.youtube.com/watch?v=R_5rqiOa0P4)
-
->Watch the Demo
 ---
 
 ## Key Features
@@ -76,8 +65,6 @@ flowchart LR
 ## Results
 
 All 13 arms on the 35-question test set (20 single-hop, 15 multi-hop), judged by Gemini 2.5 Flash. Ctx = contextual chunks, Base = plain chunks. Full per-question results are in `eval_data/final_results.json`.
-
-![Accuracy vs answer cost per question](docs/accuracy_vs_cost.svg)
 
 | Arm | Accuracy | Single-hop | Multi-hop | Overall score | Answer $/question | Avg latency |
 |---|---|---|---|---|---|---|
