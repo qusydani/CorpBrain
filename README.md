@@ -63,16 +63,79 @@ flowchart LR
 - Keyword-based chunk browser for manual inspection of any document chunk.
 
 ### Eval (RAGAS Evaluation Pipeline)
-- Generates a synthetic Q&A test set from your own documents using Claude Haiku.
-- Benchmarks up to **12 configurations** (3 retrieval strategies × 2 reranking options × 2 chunking schemes) via RAGAS metrics: Faithfulness, Answer Relevancy, Context Precision, Context Recall, and Answer Correctness.
-- Surfaces actionable **Key Findings** with comparative bar charts:
-  - Contextual chunking consistently improves Context Precision & Recall across all strategies.
-  - MS MARCO cross-encoder reranking degrades Faithfulness on formal documents (domain mismatch).
-  - Hybrid search leads all strategies on Answer Relevancy.
+- **Test set** — 35 questions generated from your own documents: 20 single-hop (answerable from one chunk) and 15 multi-hop (comparison, aggregation, multi-part, cross-document), each labelled with its type.
+- **13 arms** — 12 plain-RAG configurations (3 retrieval strategies × 2 reranking options × 2 chunking schemes) plus the agent from Chat's Agent mode.
+- **Cheap judge** — Gemini 2.5 Flash with thinking off grades every answer. It scores a headline **accuracy** metric (is the answer correct against the reference?) and the RAGAS metrics: Faithfulness, Answer Relevancy, Context Precision, Context Recall and Answer Correctness.
+- **Cost and latency** — every arm records token usage, $ cost (answering and judging separately) and per-question latency, so accuracy can be weighed against spend.
+- **Per-type results** — every metric is also reported separately for single-hop and multi-hop questions, which is where the agent and plain RAG differ.
+- Runs resume where they stopped: finished arms are kept in the results file and skipped on the next run.
+- **Known limitation: Context Precision on multi-hop questions.** RAGAS judges each retrieved chunk by asking whether that chunk alone supports the *whole* reference answer. A multi-hop answer is spread across several chunks by design, so even a correct chunk fails. Scored on a question's own two ground-truth chunks, a multi-hop question gets 0.0 while a single-hop question gets 1.0. Multi-hop Ctx. Precision, and with it the overall score, is therefore understated for every arm. Accuracy comes from a separate judge and isn't affected, which is why the results lead with accuracy and cost.
+
+---
+
+## Results
+
+All 13 arms on the 35-question test set (20 single-hop, 15 multi-hop), judged by Gemini 2.5 Flash. Ctx = contextual chunks, Base = plain chunks. Full per-question results are in `eval_data/final_results.json`.
+
+![Accuracy vs answer cost per question](docs/accuracy_vs_cost.svg)
+
+| Arm | Accuracy | Single-hop | Multi-hop | Overall score | Answer $/question | Avg latency |
+|---|---|---|---|---|---|---|
+| **Agent** | **97.1%** | 100.0% | **93.3%** | 0.803 | $0.00301 | 7.9 s |
+| Dense+Rerank+Base | 88.6% | 95.0% | 80.0% | 0.761 | $0.00068 | 1.9 s |
+| Dense+Rerank+Ctx | 88.6% | 100.0% | 73.3% | 0.801 | $0.00071 | 2.3 s |
+| Hybrid+Ctx | 88.6% | 100.0% | 73.3% | 0.785 | $0.00072 | 1.6 s |
+| Hybrid+Rerank+Ctx | 85.7% | 95.0% | 73.3% | 0.801 | $0.00069 | 2.7 s |
+| Dense+Base | 85.7% | 95.0% | 73.3% | 0.749 | $0.00062 | 1.2 s |
+| Dense+Ctx | 85.7% | 100.0% | 66.7% | 0.797 | $0.00068 | 1.2 s |
+| Hybrid+Rerank+Base | 82.9% | 90.0% | 73.3% | 0.744 | $0.00077 | 2.7 s |
+| BM25+Rerank+Ctx | 82.9% | 95.0% | 66.7% | 0.776 | $0.00075 | 1.8 s |
+| Hybrid+Base | 82.9% | 100.0% | 60.0% | 0.743 | $0.00068 | 1.2 s |
+| BM25+Ctx | 80.0% | 95.0% | 60.0% | 0.772 | $0.00073 | 0.9 s |
+| BM25+Rerank+Base | 74.3% | 90.0% | 53.3% | 0.720 | $0.00087 | 1.9 s |
+| BM25+Base | 74.3% | 90.0% | 53.3% | 0.720 | $0.00079 | 0.9 s |
+
+**What the numbers say**
+
+- **The agent is the most accurate arm: 97.1%, against 88.6% for the best plain-RAG configs** (three arms tie). That's +8.6 points, or 3 more questions right out of 35.
+- **The gain is almost all on multi-hop questions.** Every arm gets 90–100% of single-hop questions right. On multi-hop the agent reaches 93.3%, against 80.0% for the best plain-RAG arm (Dense+Rerank+Base) and 73.3% for most of the others. Its plan, parallel sub-question searches and retry on thin results are what close that gap.
+- **It costs about 4.3× as much to answer** ($0.0030 against ~$0.0007 per question), **and takes about 3.5× as long** (7.9 s against 1.6–2.3 s on average). Judging is excluded from the cost because it's the same for every arm.
+- **Among plain-RAG arms, contextual chunks matter most for BM25:** BM25 rises from 74.3% to 80.0–82.9% with them. Dense and hybrid retrieval are already at 83–89% without them.
+- **The CI gate's plain-RAG arm is Hybrid+Rerank+Ctx.** It ties the agent's overall score (0.801 vs 0.803) and is 2.9 points (one question) behind the top plain-RAG accuracy.
+
+**Caveats**
+
+- With 35 questions, one question is worth 2.9 accuracy points and one multi-hop question is worth 6.7 points within that type. Differences of one or two questions between plain-RAG arms are within noise.
+- The overall score is a weighted average of the RAGAS metrics (Context Precision 25%, Context Recall 25%, Faithfulness 20%, Answer Relevancy 15%, Answer Correctness 15%), so it's understated for every arm on multi-hop questions (see *Known limitation* above). Rank by accuracy.
+- Two arms have a single RAGAS NaN each, which is left out of that metric's average: Hybrid+Rerank+Base (Context Precision) and Hybrid+Ctx (Answer Relevancy). Accuracy is complete for all arms.
 
 ---
 
 ## Architecture
+
+### System overview
+
+```mermaid
+flowchart LR
+    U([User]) --> UI[Streamlit app<br/>Chat · Explore · Eval]
+    CLI([agent.py CLI]) --> AG
+    UI -- RAG mode --> RAG[MultimodalRAGChain<br/>rag.py]
+    UI -- Agent mode --> AG[LangGraph agent<br/>agent.py · Gemini Flash]
+    AG -- stdio MCP --> MCP[MCP server<br/>mcp_server.py]
+    EXT([Any MCP client<br/>e.g. Claude Desktop]) -- stdio MCP --> MCP
+    MCP --> RET[Retriever<br/>retriever.py]
+    RAG --> RET
+    RET --> DB[(ChromaDB + BM25<br/>+ cross-encoder)]
+    PDF([PDFs]) --> ING[ingest.py] --> DB
+    AG -. traces .-> LF[Langfuse<br/>self-hosted]
+    EV[eval.py<br/>13 arms · Flash judge] --> RAG
+    EV --> AG
+    CI[GitHub Actions<br/>eval gate] --> EV
+```
+
+The agent never touches the index directly: every search, page read and page image goes through the MCP server, which any MCP client can use too. `eval.py` runs the plain-RAG configurations and the agent on the same questions with the same judge. The CI gate runs a two-arm subset of it on the public fixture corpus for every pull request. Docker Compose packages the app, the agent and the MCP server in one image, with Langfuse as an optional profile.
+
+### RAG pipeline
 
 ```
 PDF(s)
@@ -109,8 +172,10 @@ Query
 | Embeddings | Google Gemini `embedding-001` |
 | Vision / Contextual Chunking | Claude Haiku (`claude-haiku-4-5`) |
 | Answer Generation | Claude Sonnet (`claude-sonnet-4-6`) |
+| Agent | LangGraph on Gemini 2.5 Flash |
+| Agent tools | MCP (Python SDK, stdio) |
 | Eval LLM | Gemini 2.5 Flash |
-| Orchestrastion Glue | LangChain |
+| Orchestration Glue | LangChain |
 | Vector Store | ChromaDB |
 | Keyword Search | BM25 (rank-bm25) |
 | Reranker | `cross-encoder/ms-marco-MiniLM-L-6-v2` |
@@ -120,6 +185,8 @@ Query
 | Visualization | Plotly |
 | UI | Streamlit |
 | Tracing | Langfuse v4 (self-hosted, Docker Compose) |
+| CI | GitHub Actions (eval gate) |
+| Packaging | Docker, Docker Compose |
 
 ---
 
@@ -175,6 +242,8 @@ One image holds the Streamlit app, the agent and the MCP server. The agent start
 |---|---|
 | `search_documents(query, strategy, rerank, k, sources)` | Top `k` chunks (best first) with `source`, `page`, `type` (`text` / `image_summary`) and `content`. `sources` restricts the search to specific files. |
 | `list_documents()` | Every ingested file with its page count. |
+| `get_page(source, page)` | The full text of one page, plus the vision summary of its figures if ingestion made one. |
+| `get_page_image(source, page)` | The page itself as an image, for questions about a figure, diagram, chart or table. |
 
 Try it with the MCP Inspector:
 ```bash
@@ -186,8 +255,8 @@ npx @modelcontextprotocol/inspector .venv/Scripts/python mcp_server.py
 {
   "mcpServers": {
     "corpbrain": {
-      "command": "C:\path\to\CorpBrain\.venv\Scripts\python.exe",
-      "args": ["C:\path\to\CorpBrain\mcp_server.py"]
+      "command": "C:\\path\\to\\CorpBrain\\.venv\\Scripts\\python.exe",
+      "args": ["C:\\path\\to\\CorpBrain\\mcp_server.py"]
     }
   }
 }
@@ -256,7 +325,7 @@ Tracing turns on only when the keys are set and the server answers its health ch
 CORPBRAIN_CORPUS=fixture python eval.py gate
 ```
 
-The gate answers the 10 fixture questions with two arms, the **Agent** and the best plain-RAG config (**Hybrid+Rerank+Ctx**), and grades each answer with the Gemini Flash accuracy judge. RAGAS is skipped. Each arm's accuracy is compared with the committed baseline in `tests/fixtures/eval_baseline.json`, and the job fails if any arm scores below *baseline − tolerance*. It also fails if `tests/fixtures/test_set.json` changed since the baseline was recorded, because the old scores would no longer be comparable. Scores, per-type accuracy, cost and latency go to the job summary, and the full per-question results are uploaded as the `gate-results` artifact.
+The gate answers the 10 fixture questions with two arms, the **Agent** and a strong plain-RAG config (**Hybrid+Rerank+Ctx**, tied for the top overall score among plain-RAG arms in [Results](#results)), and grades each answer with the Gemini Flash accuracy judge. RAGAS is skipped. Each arm's accuracy is compared with the committed baseline in `tests/fixtures/eval_baseline.json`, and the job fails if any arm scores below *baseline − tolerance*. It also fails if `tests/fixtures/test_set.json` changed since the baseline was recorded, because the old scores would no longer be comparable. Scores, per-type accuracy, cost and latency go to the job summary, and the full per-question results are uploaded as the `gate-results` artifact.
 
 **Tolerance.** Per arm: max(2 × the run-to-run standard deviation, one question), rounded up to a whole number of questions. On 10 questions accuracy moves in steps of 0.1, so a tolerance below one question would fail on noise. Measured on 2026-11-27:
 

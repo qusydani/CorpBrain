@@ -272,7 +272,7 @@ def generate_test_set(n: int = 25, progress_callback=None) -> list:
         )
 
         try:
-            raw = llm.invoke([HumanMessage(content=prompt)]).content.strip()
+            raw = llm.invoke([HumanMessage(content=prompt)]).text.strip()
             # Strip markdown fences if the model wrapped the JSON
             if raw.startswith("```"):
                 raw = raw.split("```")[1]
@@ -467,7 +467,7 @@ def generate_multihop_test_set(
             msg = llm.invoke([HumanMessage(content=_multihop_prompt(kind, group))])
             i_t, o_t = _usage(msg)
             in_tok, out_tok, calls = in_tok + i_t, out_tok + o_t, calls + 1
-            qa = _parse_json(msg.content if isinstance(msg.content, str) else str(msg.content))
+            qa = _parse_json(msg.text)
         except Exception as e:
             print(f"  Skipping group ({kind}): {e}")
             skipped += 1
@@ -710,7 +710,7 @@ def _judge_accuracy(judge_llm, question: str, ground_truth: str, answer: str) ->
     )
     msg = judge_llm.invoke([HumanMessage(content=prompt)])
     in_t, out_t = _usage(msg)
-    raw = (msg.content if isinstance(msg.content, str) else str(msg.content)).strip()
+    raw = msg.text.strip()
     if raw.startswith("```"):
         raw = raw.split("```")[1]
         if raw.startswith("json"):
@@ -811,7 +811,7 @@ def _rag_samples(test_set: list, config: EvalConfig, llm, progress_callback=None
             "question":     question,
             "type":         item.get("type", "single-hop"),
             "ground_truth": item["ground_truth"],
-            "answer":       answer_msg.content,
+            "answer":       answer_msg.text,
             "contexts":     contexts,
             "latency_s":    round(latency, 3),
             "tokens":       {"answer_in": ans_in, "answer_out": ans_out},
